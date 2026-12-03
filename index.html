@@ -583,6 +583,14 @@ tr:hover td{background:#E8F0ED}
       <div class="card"><div style="font-size:11px;color:#7BA69E;margin-bottom:8px">Solid = Actuals · Striped = Forecast · Negative = cash outflow</div><canvas id="cfCanBurn" height="220"></canvas></div>
     </div>
   </div>
+  <div class="section" id="cfAssumpSection">
+    <div class="section-header"><div class="section-bar"></div><div class="section-title">Monthly Assumptions Breakdown</div></div>
+    <div class="card">
+      <div style="font-size:11px;color:#7BA69E;margin-bottom:8px">Revenue (+) and cost (−) line items by month · Solid = Actuals · Striped = Forecast</div>
+      <canvas id="cfCanAssump" height="260"></canvas>
+      <div id="cfAssumpLegend" style="display:flex;flex-wrap:wrap;gap:12px;margin-top:12px"></div>
+    </div>
+  </div>
   <div class="section" id="cfForecastSection" style="display:none">
     <div class="section-header"><div class="section-bar"></div><div class="section-title">Forecast Burn Rate (Editable)</div></div>
     <div class="card" style="padding:0">
@@ -8319,6 +8327,137 @@ function _cfDrawCharts(overrideData){
 
   _cfDrawBarChart('cfCanPos',  posData,  { positiveColor:'#A8C5BE', negativeColor:'#E8A89A' });
   _cfDrawBarChart('cfCanBurn', burnData, { positiveColor:'#A8C5BE', negativeColor:'#E8A89A' });
+  _cfDrawAssumptionsChart();
+}
+
+// Stacked bar chart: shows each _CF_LINES item per month (revenues +, costs −)
+function _cfDrawAssumptionsChart(){
+  const s = _cfState;
+  if(!s) return;
+  const c = document.getElementById('cfCanAssump');
+  if(!c) return;
+  const pr = c.parentElement.getBoundingClientRect();
+  const W = pr.width - 32;
+  if(W <= 0) return;
+  const H = 260;
+  const dp = window.devicePixelRatio || 1;
+  c.width = W * dp; c.height = H * dp;
+  c.style.width = W + 'px'; c.style.height = H + 'px';
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dp, 0, 0, dp, 0, 0);
+
+  const pad = { t: 26, r: 12, b: 30, l: 52 };
+  const cw = W - pad.l - pad.r;
+  const ch = H - pad.t - pad.b;
+
+  // Per-line, per-month values (K)
+  // Actual months: use lineActuals for cost lines (QBO P&L), forecast for revenue lines
+  // Forecast months: use forecast for all lines
+  const lineData = _MN.map((m, i) => {
+    const isFc = i > s.lastActualIdx;
+    const segs = _CF_LINES.map(l => {
+      const rawAct = s.lineActuals[l.key]?.[i] || 0;
+      const rawFc  = s.forecast[l.key]?.[i]    || 0;
+      const raw = isFc ? rawFc : (rawAct || rawFc);
+      return { key: l.key, label: l.label, color: l.color, val: Math.round(l.sign * raw / 1000) };
+    });
+    return { month: m, isFc, segs };
+  });
+
+  // Y range: sum of positive / negative stacks per month
+  let maxPos = 0, minNeg = 0;
+  lineData.forEach(d => {
+    let pos = 0, neg = 0;
+    d.segs.forEach(sg => { if(sg.val > 0) pos += sg.val; else neg += sg.val; });
+    maxPos = Math.max(maxPos, pos);
+    minNeg = Math.min(minNeg, neg);
+  });
+  const span   = (maxPos - minNeg) || 1;
+  const yTop   = maxPos + span * 0.12;
+  const yBot   = minNeg - span * 0.08;
+  const ySpan  = yTop - yBot;
+  const yPx    = v => pad.t + ch - ((v - yBot) / ySpan) * ch;
+  const zeroY  = yPx(0);
+  const barW   = cw / 12;
+
+  // Forecast band
+  const firstFc = lineData.findIndex(d => d.isFc);
+  if(firstFc >= 0){
+    const x0 = pad.l + firstFc * barW;
+    ctx.fillStyle = '#F7F9F8';
+    ctx.fillRect(x0, pad.t, W - pad.r - x0, ch);
+    ctx.strokeStyle = '#E8EFED'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x0, pad.t); ctx.lineTo(x0, pad.t + ch); ctx.stroke();
+    ctx.fillStyle = '#A8C5BE'; ctx.font = 'italic 11px "Source Sans 3",sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('Forecast', x0 + 6, pad.t + 14);
+  }
+
+  // Y grid + labels
+  const steps = [0, maxPos/2, maxPos, minNeg/2, minNeg].filter(v => Math.abs(v) > 0.5);
+  steps.forEach(v => {
+    const vy = yPx(v);
+    ctx.strokeStyle = '#EDF2F0'; ctx.lineWidth = 0.5; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(pad.l, vy); ctx.lineTo(W - pad.r, vy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#B0C4BE'; ctx.font = '10px "Source Sans 3",sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(`$${v > 0 ? '+' : ''}${v}K`, pad.l - 5, vy + 3);
+  });
+
+  // Zero line
+  ctx.strokeStyle = '#A8C5BE'; ctx.lineWidth = 1; ctx.setLineDash([4,4]);
+  ctx.beginPath(); ctx.moveTo(pad.l, zeroY); ctx.lineTo(W - pad.r, zeroY); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#7BA69E'; ctx.font = '11px "Source Sans 3",sans-serif'; ctx.textAlign = 'right';
+  ctx.fillText('0', pad.l - 5, zeroY + 4);
+
+  // Stacked bars
+  lineData.forEach((d, mi) => {
+    const bx = pad.l + mi * barW + barW * 0.08;
+    const bw = barW * 0.84;
+    let posTop = 0, negBot = 0;
+
+    d.segs.forEach(sg => {
+      if(!sg.val) return;
+      const isPos = sg.val > 0;
+      const fromV = isPos ? posTop : negBot;
+      const toV   = fromV + sg.val;
+      const by    = isPos ? yPx(toV)   : yPx(fromV);
+      const bh    = Math.abs(yPx(toV) - yPx(fromV));
+      if(bh < 0.5){ if(isPos) posTop += sg.val; else negBot += sg.val; return; }
+
+      if(d.isFc){
+        ctx.fillStyle = '#fff'; ctx.fillRect(bx, by, bw, bh);
+        ctx.save(); ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+        ctx.strokeStyle = sg.color; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.5;
+        for(let k = -bh; k < bw + bh; k += 6){
+          ctx.beginPath(); ctx.moveTo(bx+k, by); ctx.lineTo(bx+k+bh, by+bh); ctx.stroke();
+        }
+        ctx.restore();
+        ctx.strokeStyle = sg.color; ctx.globalAlpha = 0.6; ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, bw, bh); ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = sg.color; ctx.fillRect(bx, by, bw, bh);
+      }
+      if(isPos) posTop += sg.val; else negBot += sg.val;
+    });
+
+    // Month label
+    ctx.fillStyle = '#7BA69E'; ctx.font = '10px "Source Sans 3",sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(d.month, bx + bw/2, pad.t + ch + 22);
+  });
+
+  // Legend
+  const lgEl = document.getElementById('cfAssumpLegend');
+  if(lgEl){
+    lgEl.innerHTML = _CF_LINES.filter(l => {
+      return lineData.some(d => d.segs.find(sg => sg.key === l.key && sg.val !== 0));
+    }).map(l =>
+      `<span style="display:inline-flex;align-items:center;gap:5px">
+        <span style="display:inline-block;width:11px;height:11px;border-radius:2px;background:${l.color}"></span>
+        <span style="font-size:11px;color:#1B4D4A">${l.label}</span>
+      </span>`
+    ).join('');
+  }
 }
 
 // Custom bar chart that supports striped fill for forecast bars
