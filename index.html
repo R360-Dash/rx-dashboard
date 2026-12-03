@@ -8504,10 +8504,8 @@ function _cfRenderForecastInputs(){
       : '<span style="color:#B8860B">🔒 Read-only — only the Owner can edit forecast assumptions.</span>';
   }
 
-  // Visible month indices: ongoing calendar month (if any) + all future months
-  const monthIndices = [];
-  if(ongoingMo >= 0) monthIndices.push(ongoingMo);
-  for(let i = Math.max(0, s.lastActualIdx + 1); i < 12; i++) monthIndices.push(i);
+  // All 12 months — actuals shown read-only, ongoing/future shown editable
+  const monthIndices = Array.from({length: 12}, (_, i) => i);
 
   const { lineTotals, monthTotals, grandTotal } = _cfComputeForecastTotals(s, monthIndices);
 
@@ -8521,9 +8519,11 @@ function _cfRenderForecastInputs(){
     <th style="text-align:left;padding:8px 12px;font-size:10px;color:#7BA69E;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;background:#F7F9F8">Line</th>`;
   monthIndices.forEach(i => {
     const isOng = i === ongoingMo;
-    const hdrBg = isOng ? '#FFF8E7' : '#F7F9F8';
-    const hdrColor = isOng ? '#B8860B' : '#7BA69E';
-    const badge = isOng ? '<br><span style="font-size:9px;font-weight:700;letter-spacing:0.03em">IN PROGRESS</span>' : '';
+    const isActual = i <= s.lastActualIdx && !isOng;
+    const hdrBg = isOng ? '#FFF8E7' : (isActual ? '#F0F4F2' : '#F7F9F8');
+    const hdrColor = isOng ? '#B8860B' : (isActual ? '#9BAAA6' : '#7BA69E');
+    const badge = isOng ? '<br><span style="font-size:9px;font-weight:700;letter-spacing:0.03em">IN PROGRESS</span>'
+                        : (isActual ? '<br><span style="font-size:9px;font-weight:500;letter-spacing:0.03em;opacity:0.8">ACTUAL</span>' : '');
     html += `<th style="text-align:right;padding:8px 8px;font-size:10px;color:${hdrColor};font-weight:600;text-transform:uppercase;letter-spacing:0.05em;background:${hdrBg}">${_MN[i]}${badge}</th>`;
   });
   html += `<th style="text-align:right;padding:8px 12px;font-size:10px;color:#1B4D4A;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;background:#E8F0ED;border-left:2px solid #1B4D4A">Total</th>`;
@@ -8534,8 +8534,10 @@ function _cfRenderForecastInputs(){
     html += `<tr><td style="padding:5px 12px;font-size:11px;font-weight:600;color:${line.color}">${line.label}</td>`;
     monthIndices.forEach(i => {
       const v = Math.round(s.forecast[line.key][i] || 0);
-      const ro = isOwner ? '' : ' readonly';
-      const sty = isOwner ? inpStyle : inpStyleRO;
+      const isActualMo = i <= s.lastActualIdx && i !== ongoingMo;
+      const editable = isOwner && !isActualMo;
+      const ro = editable ? '' : ' readonly';
+      const sty = editable ? inpStyle : inpStyleRO;
       html += `<td style="padding:3px 4px;text-align:right"><input type="number" data-line="${line.key}" data-mo="${i}" value="${v}" step="100" style="${sty}"${ro}></td>`;
     });
     html += `<td style="${totalCs}" data-line-total="${line.key}">${_$k(lineTotals[line.key])}</td></tr>`;
@@ -8637,9 +8639,7 @@ function _cfUpdateForecastTotals(){
   const tableEl = document.getElementById('cfForecastTable');
   if(!tableEl) return;
   const ongoingMo = _cfGetOngoingMo();
-  const monthIndices = [];
-  if(ongoingMo >= 0) monthIndices.push(ongoingMo);
-  for(let i = Math.max(0, s.lastActualIdx + 1); i < 12; i++) monthIndices.push(i);
+  const monthIndices = Array.from({length: 12}, (_, i) => i);
   const { lineTotals, monthTotals, grandTotal } = _cfComputeForecastTotals(s, monthIndices);
 
   // Update line totals
