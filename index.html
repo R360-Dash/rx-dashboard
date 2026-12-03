@@ -7776,12 +7776,16 @@ function _cfClearForecast(year){
 // Find Bank Accounts section in Balance Sheet — returns monthly array of cash balances
 function _cfExtractBankBalances(bsReport){
   if(!bsReport || !bsReport.Rows) return null;
+  // Balance sheet has no "Total" column (unlike P&L); last column is the last month
+  const cols = bsReport.Columns?.Column || [];
+  const lastColTitle = cols.length > 0 ? (cols[cols.length-1].ColTitle || '') : '';
+  const hasTotal = !lastColTitle || /total/i.test(lastColTitle);
   function find(node){
     if(node.Header && node.Rows){
       const label = node.Header.ColData?.[0]?.value || '';
       if(/^Bank Accounts$/i.test(label)){
         const cd = node.Summary?.ColData || [];
-        return cd.slice(1, -1).map(c => parseFloat(c.value || 0) || 0);
+        return cd.slice(1, hasTotal ? -1 : undefined).map(c => parseFloat(c.value || 0) || 0);
       }
       for(const sub of (node.Rows.Row || [])){
         const r = find(sub);
